@@ -1,4 +1,4 @@
-FROM ubuntu:15.10
+FROM ubuntu:16.04
 
 ADD entrypoint.sh /
 
@@ -12,11 +12,18 @@ RUN set -ex \
 		libboost-serialization1.58-dev libboost-system1.58-dev libboost-regex1.58-dev libboost-thread1.58-dev \
 	&& rm -rf /var/lib/apt/lists/*
 
+ARG MONERO_TAG
+ARG TARGETARCH
 RUN set -ex \
 	&& git clone https://github.com/monero-project/bitmonero.git /opt/bitmonero \
 	&& cd /opt/bitmonero \
-	&& git checkout v0.10.0 \
-	&& nice -n 19 ionice -c2 -n7 make release-static \
+	&& git checkout $MONERO_TAG \
+	&& case "$TARGETARCH" in \
+		amd64) target=release-static ;; \
+		arm64) target=release-static-armv8 ;; \
+		*) exit 1 ;; \
+	esac \
+	&& nice -n 19 ionice -c2 -n7 make "$target" \
 	&& mv /opt/bitmonero/build/release/bin/* /usr/bin/ \
 	&& cd / \
 	&& rm -rf /opt/bitmonero
@@ -30,4 +37,3 @@ EXPOSE 18080 18081
 ENTRYPOINT ["/entrypoint.sh"]
 
 CMD ["monerod"]
-

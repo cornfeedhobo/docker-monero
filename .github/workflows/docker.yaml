@@ -1,0 +1,81 @@
+name: docker
+
+on:
+  push:
+    branches:
+      - 'master'
+      - 'v*'
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          -
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-16.04
+          -
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-16.04-arm
+    steps:
+
+      - name: Checkout ${{ github.repository }}
+        uses: actions/checkout@v7
+
+      - name: Collect build context
+        id: context
+        run: |
+          echo "version=$(< VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Docker metadata mapping
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            docker.io/${{ github.repository_owner }}/monero
+            ghcr.io/${{ github.repository_owner }}/monero
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' }}
+            type=ref,event=branch,enable=${{ github.ref != 'refs/heads/master' }}
+            type=sha,format=long
+          labels: |
+            org.opencontainers.image.title=monero
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.context.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+
+      - name: Login to DockerHub
+        if: github.event_name == 'push' && !env.ACT
+        uses: docker/login-action@v4
+        with:
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Login to GitHub Container Registry
+        if: github.event_name == 'push' && !env.ACT
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: ${{ !env.ACT }}
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'push' && !env.ACT }}
+          load: ${{ env.ACT == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            MONERO_TAG=${{ steps.context.outputs.version }}
