@@ -1,6 +1,7 @@
-FROM ubuntu:15.10
+FROM ubuntu:16.04
 
-ENV MONERO_VERSION 0.10.3
+ARG MONERO_VERSION
+ARG TARGETARCH
 
 ADD entrypoint.sh /
 
@@ -17,8 +18,13 @@ RUN set -ex \
 RUN set -ex \
 	&& git clone https://github.com/monero-project/bitmonero.git /opt/bitmonero \
 	&& cd /opt/bitmonero \
-	&& git checkout v$MONERO_VERSION \
-	&& nice -n 19 ionice -c2 -n7 make release-static \
+	&& git checkout $MONERO_VERSION \
+	&& case "$TARGETARCH" in \
+		amd64) target=release-static ;; \
+		arm64) target=release-static-linux-armv8 ;; \
+		*) exit 1 ;; \
+	esac \
+	&& nice -n 19 ionice -c2 -n7 make "$target" \
 	&& mv /opt/bitmonero/build/release/bin/* /usr/bin/ \
 	&& cd / \
 	&& rm -rf /opt/bitmonero
