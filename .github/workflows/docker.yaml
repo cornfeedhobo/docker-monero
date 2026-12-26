@@ -1,0 +1,117 @@
+name: docker
+
+on:
+  push:
+    branches:
+      - 'master'
+      - 'v*'
+
+env:
+  IMAGES: |
+    docker.io/${{ github.repository_owner }}/monero
+    ghcr.io/${{ github.repository_owner }}/monero
+
+jobs:
+  docker:
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      amd64: ${{ steps.digest.outputs.amd64 }}
+      arm64: ${{ steps.digest.outputs.arm64 }}
+      tags: ${{ steps.meta.outputs.tags }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          -
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          -
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+
+      - name: Checkout ${{ github.repository }}
+        uses: actions/checkout@v7
+
+      - name: Collect build context
+        id: context
+        run: |
+          echo "version=$(< VERSION)" >> "$GITHUB_OUTPUT"
+
+      - name: Docker metadata mapping
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGES }}
+          # Both act jobs load into the same local Docker store.
+          flavor: suffix=${{ env.ACT && matrix.arch == 'arm64' && '-arm64' || '' }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/master' }}
+            type=ref,event=branch,enable=${{ github.ref != 'refs/heads/master' }}
+            type=sha,format=long
+          labels: |
+            org.opencontainers.image.title=monero
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.context.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+
+      - &dockerhub
+        name: Login to DockerHub
+        if: github.event_name == 'push' && !env.ACT
+        uses: docker/login-action@v4
+        with:
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - &ghcr
+        name: Login to GitHub Container Registry
+        if: github.event_name == 'push' && !env.ACT
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        id: build
+        uses: docker/build-push-action@v7
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: ${{ !env.ACT }}
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          # Only the merged image should own the shared tags in each registry.
+          tags: ${{ env.ACT && steps.meta.outputs.tags || env.IMAGES }}
+          push: ${{ github.event_name == 'push' && !env.ACT }}
+          outputs: ${{ env.ACT && 'type=docker' || 'type=image,push-by-digest=true,name-canonical=true' }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            MONERO_VERSION=${{ steps.context.outputs.version }}
+
+      - name: Record published digest
+        if: github.event_name == 'push' && !env.ACT
+        id: digest
+        run: echo "${{ matrix.arch }}=${{ steps.build.outputs.digest }}" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: docker
+    if: needs.docker.outputs.amd64 && needs.docker.outputs.arm64
+    runs-on: ubuntu-latest
+    steps:
+      - *dockerhub
+      - *ghcr
+      - name: Publish multi-platform images
+        env:
+          TAGS: ${{ needs.docker.outputs.tags }}
+          AMD64: ${{ needs.docker.outputs.amd64 }}
+          ARM64: ${{ needs.docker.outputs.arm64 }}
+        run: |
+          while read -r tag; do
+            image=${tag%:*}
+            docker buildx imagetools create --tag "$tag" "$image@$AMD64" "$image@$ARM64"
+          done <<< "$TAGS"
