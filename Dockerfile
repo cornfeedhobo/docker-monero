@@ -29,7 +29,7 @@ ARG BOOST_VERSION=1_69_0
 ARG BOOST_VERSION_DOT=1.69.0
 ARG BOOST_HASH=8f32d4617390d1c2d16f26a27ab60d97807b35440d45891fa340fc2648b04406
 RUN set -ex \
-	&& curl -s -L -o  boost_${BOOST_VERSION}.tar.bz2 https://dl.bintray.com/boostorg/release/${BOOST_VERSION_DOT}/source/boost_${BOOST_VERSION}.tar.bz2 \
+	&& curl -fsSLO https://archives.boost.io/release/${BOOST_VERSION_DOT}/source/boost_${BOOST_VERSION}.tar.bz2 \
 	&& echo "${BOOST_HASH}  boost_${BOOST_VERSION}.tar.bz2" | sha256sum -c \
 	&& tar -xvf boost_${BOOST_VERSION}.tar.bz2 \
 	&& cd boost_${BOOST_VERSION} \
@@ -58,17 +58,17 @@ ENV BOOST_ROOT /usr/local/boost_${BOOST_VERSION}
 ARG OPENSSL_VERSION=1.1.1b
 ARG OPENSSL_HASH=5c557b023230413dfb0756f3137a13e6d726838ccd1430888ad15bfb2b43ea4b
 RUN set -ex \
-	&& curl -s -O https://www.openssl.org/source/openssl-${OPENSSL_VERSION}.tar.gz \
+	&& curl -fsSLO https://www.openssl.org/source/openssl-${OPENSSL_VERSION}.tar.gz \
 	&& echo "${OPENSSL_HASH}  openssl-${OPENSSL_VERSION}.tar.gz" | sha256sum -c \
 	&& tar -xzf openssl-${OPENSSL_VERSION}.tar.gz \
 	&& cd openssl-${OPENSSL_VERSION} \
-	&& ./Configure linux-x86_64 no-shared no-async --static -fPIC \
+	&& ./config no-shared no-async --static -fPIC \
 	&& make build_libs \
 	&& make install
 ENV OPENSSL_ROOT_DIR=/usr/local/openssl-${OPENSSL_VERSION}
 
 # Sodium
-ARG SODIUM_VERSION=1.0.17
+ARG SODIUM_VERSION=1.0.17-RELEASE
 ARG SODIUM_HASH=b732443c442239c2e0184820e9b23cca0de0828c
 RUN set -ex \
 	&& git clone --depth 1 -b ${SODIUM_VERSION} https://github.com/jedisct1/libsodium.git \
@@ -106,7 +106,7 @@ RUN set -ex \
 ARG READLINE_VERSION=8.0
 ARG READLINE_HASH=e339f51971478d369f8a053a330a190781acb9864cf4c541060f12078948e461
 RUN set -ex \
-	&& curl -s -O https://ftp.gnu.org/gnu/readline/readline-${READLINE_VERSION}.tar.gz \
+	&& curl -fsSLO https://ftp.gnu.org/gnu/readline/readline-${READLINE_VERSION}.tar.gz \
 	&& echo "${READLINE_HASH}  readline-${READLINE_VERSION}.tar.gz" | sha256sum -c \
 	&& tar -xzf readline-${READLINE_VERSION}.tar.gz \
 	&& cd readline-${READLINE_VERSION} \
@@ -115,24 +115,27 @@ RUN set -ex \
 	&& make install
 
 # Monero
-ENV MONERO_VERSION=0.14.1.0
+ARG MONERO_VERSION
 ENV MONERO_HASH=29a505d1c1cfd3baa7d3a0c4433db8d7b043e341
 RUN set -ex \
-	&& git clone --recursive --depth 1 -b v${MONERO_VERSION} https://github.com/monero-project/monero.git \
+	&& git clone --recursive --depth 1 -b "${MONERO_VERSION}" https://github.com/monero-project/monero.git \
 	&& cd monero \
-	&& git submodule init \
-	&& git submodule update \
 	&& test `git rev-parse HEAD` = ${MONERO_HASH} || exit 1
 
+ARG TARGETARCH
 ARG NPROC
 COPY easylogging.patch /tmp/easylogging.patch
 RUN set -ex \
 	&& cd monero \
 	&& patch -p1 < /tmp/easylogging.patch \
 	&& rm -f /tmp/easylogging.patch \
-	&& if [ -z "$NPROC" ] ; then export NPROC="1" ; fi \
 	&& export Readline_ROOT_DIR="/usr/local" \
-	&& nice -n 19 ionice -c2 -n7 make -j$NPROC release-static-linux-x86_64
+	&& case "$TARGETARCH" in \
+		amd64) target=release-static ;; \
+		arm64) target=release-static-linux-armv8 ;; \
+		*) exit 1 ;; \
+	esac \
+	&& nice -n 19 ionice -c2 -n7 make -j"${NPROC:-$(nproc)}" USE_SINGLE_BUILDDIR=1 "$target"
 
 
 # runtime stage
@@ -142,13 +145,11 @@ RUN set -ex && apk add --update --no-cache \
 		ncurses-libs \
 		pcsc-lite-libs
 
-COPY --from=builder /usr/local/monero/build/Linux/_no_branch_/release/bin/* /usr/local/bin/
-
-ENV MONERO_HOME "/root/.bitmonero"
+COPY --from=builder /usr/local/monero/build/release/bin/* /usr/local/bin/
 
 # Contains the blockchain and wallet files
-VOLUME $MONERO_HOME
-WORKDIR $MONERO_HOME
+VOLUME /root/.bitmonero
+WORKDIR /root/.bitmonero
 
 ADD entrypoint.sh /entrypoint.sh
 ENTRYPOINT [ "/entrypoint.sh" ]
