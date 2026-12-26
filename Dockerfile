@@ -82,80 +82,40 @@ RUN set -ex \
 
 WORKDIR /usr/local
 
+ARG TARGETARCH
 ARG NPROC
 ENV CFLAGS='-fPIC'
 ENV CXXFLAGS='-fPIC -DELPP_FEATURE_CRASH_LOG'
 
 # Monero
-ENV MONERO_VERSION=0.17.2.0
+ARG MONERO_VERSION
 ENV MONERO_HASH=f6e63ef260e795aacd408c28008398785b84103a
 RUN set -ex \
-	&& git clone --recursive --depth 1 -b v${MONERO_VERSION} https://github.com/monero-project/monero.git \
+	&& git clone --recursive --depth 1 -b "${MONERO_VERSION}" https://github.com/monero-project/monero.git \
 	&& cd monero \
-	&& git submodule init \
-	&& git submodule update \
 	&& test `git rev-parse HEAD` = ${MONERO_HASH} || exit 1 \
-	&& nice -n 19 ionice -c2 -n7 make -j${NPROC:-1} release
-
+	&& case "$TARGETARCH" in \
+		amd64) target=release-static ;; \
+		arm64) target=release-static-linux-armv8 ;; \
+		*) exit 1 ;; \
+	esac \
+	&& nice -n 19 ionice -c2 -n7 make -j"${NPROC:-$(nproc)}" USE_SINGLE_BUILDDIR=1 "$target"
 
 # runtime stage
 FROM alpine:3.13
 
 RUN set -ex && apk add --update --no-cache \
-		boost \
-		boost-atomic \
-		boost-chrono \
-		boost-container \
-		boost-context \
-		boost-contract \
-		boost-coroutine \
-		boost-date_time \
-		boost-fiber \
-		boost-filesystem \
-		boost-graph \
-		boost-iostreams \
-		boost-libs \
-		boost-locale \
-		boost-log \
-		boost-log_setup \
-		boost-math \
-		boost-prg_exec_monitor \
-		boost-program_options \
-		boost-python3 \
-		boost-random \
-		boost-regex \
-		boost-serialization \
-		boost-stacktrace_basic \
-		boost-stacktrace_noop \
-		boost-static \
-		boost-system \
-		boost-thread \
-		boost-timer \
-		boost-type_erasure \
-		boost-unit_test_framework \
-		boost-wave \
-		boost-wserialization \
 		ca-certificates \
 		libexecinfo \
 		libsodium \
-		libusb \
-		miniupnpc \
 		ncurses-libs \
-		openssl \
-		pcsc-lite-libs \
-		protobuf \
-		rapidjson \
-		readline \
-		unbound-libs \
-		zeromq
+		pcsc-lite-libs
 
-COPY --from=builder /usr/local/monero/build/Linux/_no_branch_/release/bin/* /usr/local/bin/
-
-ENV MONERO_HOME "/root/.bitmonero"
+COPY --from=builder /usr/local/monero/build/release/bin/* /usr/local/bin/
 
 # Contains the blockchain and wallet files
-VOLUME $MONERO_HOME
-WORKDIR $MONERO_HOME
+VOLUME /root/.bitmonero
+WORKDIR /root/.bitmonero
 
 ADD entrypoint.sh /entrypoint.sh
 ENTRYPOINT [ "/entrypoint.sh" ]
