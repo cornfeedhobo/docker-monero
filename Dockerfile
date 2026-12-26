@@ -29,7 +29,7 @@ ARG BOOST_VERSION=1_68_0
 ARG BOOST_VERSION_DOT=1.68.0
 ARG BOOST_HASH=7f6130bc3cf65f56a618888ce9d5ea704fa10b462be126ad053e80e553d6d8b7
 RUN set -ex \
-	&& curl -s -L -o  boost_${BOOST_VERSION}.tar.bz2 https://dl.bintray.com/boostorg/release/${BOOST_VERSION_DOT}/source/boost_${BOOST_VERSION}.tar.bz2 \
+	&& curl -fsSLO https://archives.boost.io/release/${BOOST_VERSION_DOT}/source/boost_${BOOST_VERSION}.tar.bz2 \
 	&& echo "${BOOST_HASH}  boost_${BOOST_VERSION}.tar.bz2" | sha256sum -c \
 	&& tar -xvf boost_${BOOST_VERSION}.tar.bz2 \
 	&& cd boost_${BOOST_VERSION} \
@@ -58,11 +58,11 @@ ENV BOOST_ROOT /usr/local/boost_${BOOST_VERSION}
 ARG OPENSSL_VERSION=1.1.0h
 ARG OPENSSL_HASH=5835626cde9e99656585fc7aaa2302a73a7e1340bf8c14fd635a62c66802a517
 RUN set -ex \
-	&& curl -s -O https://www.openssl.org/source/openssl-${OPENSSL_VERSION}.tar.gz \
+	&& curl -fsSLO https://www.openssl.org/source/openssl-${OPENSSL_VERSION}.tar.gz \
 	&& echo "${OPENSSL_HASH}  openssl-${OPENSSL_VERSION}.tar.gz" | sha256sum -c \
 	&& tar -xzf openssl-${OPENSSL_VERSION}.tar.gz \
 	&& cd openssl-${OPENSSL_VERSION} \
-	&& ./Configure linux-x86_64 no-shared no-async --static -fPIC \
+	&& ./config no-shared no-async --static -fPIC \
 	&& make build_libs \
 	&& make install
 ENV OPENSSL_ROOT_DIR=/usr/local/openssl-${OPENSSL_VERSION}
@@ -106,7 +106,7 @@ RUN set -ex \
 ARG READLINE_VERSION=7.0
 ARG READLINE_HASH=750d437185286f40a369e1e4f4764eda932b9459b5ec9a731628393dd3d32334
 RUN set -ex \
-	&& curl -s -O https://ftp.gnu.org/gnu/readline/readline-${READLINE_VERSION}.tar.gz \
+	&& curl -fsSLO https://ftp.gnu.org/gnu/readline/readline-${READLINE_VERSION}.tar.gz \
 	&& echo "${READLINE_HASH}  readline-${READLINE_VERSION}.tar.gz" | sha256sum -c \
 	&& tar -xzf readline-${READLINE_VERSION}.tar.gz \
 	&& cd readline-${READLINE_VERSION} \
@@ -115,24 +115,27 @@ RUN set -ex \
 	&& make install
 
 # Monero
-ENV MONERO_VERSION=0.14.0.2
+ARG MONERO_VERSION
 ENV MONERO_HASH=6cadbdcd2d952433db3c2422511ed4d13b2cc824
 RUN set -ex \
-	&& git clone --recursive --depth 1 -b v${MONERO_VERSION} https://github.com/monero-project/monero.git \
+	&& git clone --recursive --depth 1 -b "${MONERO_VERSION}" https://github.com/monero-project/monero.git \
 	&& cd monero \
-	&& git submodule init \
-	&& git submodule update \
 	&& test `git rev-parse HEAD` = ${MONERO_HASH} || exit 1
 
+ARG TARGETARCH
 ARG NPROC
 COPY easylogging.patch /tmp/easylogging.patch
 RUN set -ex \
 	&& cd monero \
 	&& patch -p1 < /tmp/easylogging.patch \
 	&& rm -f /tmp/easylogging.patch \
-	&& if [ -z "$NPROC" ] ; then export NPROC="1" ; fi \
 	&& export Readline_ROOT_DIR="/usr/local" \
-	&& nice -n 19 ionice -c2 -n7 make -j$NPROC release-static-linux-x86_64
+	&& case "$TARGETARCH" in \
+		amd64) target=release-static ;; \
+		arm64) target=release-static-linux-armv8 ;; \
+		*) exit 1 ;; \
+	esac \
+	&& nice -n 19 ionice -c2 -n7 make -j"${NPROC:-$(nproc)}" USE_SINGLE_BUILDDIR=1 "$target"
 
 
 # runtime stage
@@ -142,7 +145,7 @@ RUN set -ex && apk add --update --no-cache \
 		ncurses-libs \
 		pcsc-lite-libs
 
-COPY --from=builder /usr/local/monero/build/Linux/_no_branch_/release/bin/* /usr/local/bin/
+COPY --from=builder /usr/local/monero/build/release/bin/* /usr/local/bin/
 
 # Contains the blockchain and wallet files
 VOLUME /root/.bitmonero
