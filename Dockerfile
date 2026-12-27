@@ -70,81 +70,52 @@ RUN set -ex && apk add --update --no-cache \
 		unbound-dev \
 		zeromq-dev
 
-WORKDIR /usr/src
+# zmq.hpp
+ARG CPPZMQ_VERSION=v4.4.1
+ARG CPPZMQ_HASH=f5b36e563598d48fcc0d82e589d3596afef945ae
+RUN set -ex \
+	&& git clone --depth 1 -b ${CPPZMQ_VERSION} https://github.com/zeromq/cppzmq.git \
+	&& cd cppzmq \
+	&& test `git rev-parse HEAD` = ${CPPZMQ_HASH} || exit 1 \
+	&& mkdir /usr/local/include \
+	&& mv *.hpp /usr/local/include/
 
+WORKDIR /usr/local
+
+ARG TARGETARCH
 ARG NPROC
 ENV CFLAGS='-fPIC'
 ENV CXXFLAGS='-fPIC -DELPP_FEATURE_CRASH_LOG'
 
 # Monero
-ENV MONERO_VERSION=0.17.3.0
+ARG MONERO_VERSION
 ENV MONERO_HASH=ab18fea3500841fc312630d49ed6840b3aedb34d
 RUN set -ex \
-	&& git clone --recursive --depth 1 -b v${MONERO_VERSION} https://github.com/monero-project/monero.git \
+	&& git clone --recursive --depth 1 -b "${MONERO_VERSION}" https://github.com/monero-project/monero.git \
 	&& cd monero \
 	&& test `git rev-parse HEAD` = ${MONERO_HASH} || exit 1 \
-	&& git submodule init \
-	&& git submodule update \
-	&& nice -n 19 ionice -c2 -n7 make -j${NPROC:-$(nproc)} release
-
+	&& case "$TARGETARCH" in \
+		amd64) target=release-static ;; \
+		arm64) target=release-static-linux-armv8 ;; \
+		*) exit 1 ;; \
+	esac \
+	&& nice -n 19 ionice -c2 -n7 make -j"${NPROC:-$(nproc)}" USE_SINGLE_BUILDDIR=1 "$target"
 
 # runtime stage
 FROM alpine:3.13
 
 RUN set -ex && apk add --update --no-cache \
-		boost \
-		boost-atomic \
-		boost-chrono \
-		boost-container \
-		boost-context \
-		boost-contract \
-		boost-coroutine \
-		boost-date_time \
-		boost-fiber \
-		boost-filesystem \
-		boost-graph \
-		boost-iostreams \
-		boost-libs \
-		boost-locale \
-		boost-log \
-		boost-log_setup \
-		boost-math \
-		boost-prg_exec_monitor \
-		boost-program_options \
-		boost-python3 \
-		boost-random \
-		boost-regex \
-		boost-serialization \
-		boost-stacktrace_basic \
-		boost-stacktrace_noop \
-		boost-static \
-		boost-system \
-		boost-thread \
-		boost-timer \
-		boost-type_erasure \
-		boost-unit_test_framework \
-		boost-wave \
-		boost-wserialization \
 		ca-certificates \
 		libexecinfo \
 		libsodium \
-		libusb \
-		miniupnpc \
 		ncurses-libs \
-		openssl \
-		pcsc-lite-libs \
-		protobuf \
-		rapidjson \
-		readline \
-		unbound-libs \
-		zeromq
+		pcsc-lite-libs
 
-COPY --from=builder /usr/src/monero/build/Linux/_no_branch_/release/bin/* /usr/local/bin/
+COPY --from=builder /usr/local/monero/build/release/bin/* /usr/local/bin/
 
 # Contains the blockchain and wallet files
-ENV MONERO_HOME "/root/.bitmonero"
-VOLUME $MONERO_HOME
-WORKDIR $MONERO_HOME
+VOLUME /root/.bitmonero
+WORKDIR /root/.bitmonero
 
 ADD entrypoint.sh /entrypoint.sh
 ENTRYPOINT [ "/entrypoint.sh" ]
