@@ -8,10 +8,10 @@ FROM alpine:${ALPINE_TAG} AS builder
 ARG MONERO_TAG
 RUN test -n "${MONERO_TAG}"
 
-RUN set -ex && \
-	apk update && \
-	apk upgrade && \
-	apk add \
+RUN set -ex \
+	&& apk update \
+	&& apk upgrade \
+	&& apk add \
 		autoconf \
 		automake \
 		bison \
@@ -26,7 +26,6 @@ RUN set -ex && \
 		file \
 		gettext-dev \
 		git \
-		go \
 		gperf \
 		graphviz \
 		graphviz-dev \
@@ -56,84 +55,70 @@ RUN set -ex && \
 		zlib-dev
 
 # Build the fixuid tool
-RUN set -ex && \
-	go install github.com/boxboat/fixuid@v0.5.1 && \
-	chmod 4755 /root/go/bin/fixuid
+RUN set -ex \
+	&& go install \
+		-buildmode=pie \
+		-ldflags="-linkmode=external -extldflags=-Wl,-z,relro,-z,now" \
+		github.com/boxboat/fixuid@v0.5.1 \
+	&& chmod 4755 /root/go/bin/fixuid
 
-# Clone Monero and submodules
-RUN git clone \
-	--progress --depth 1 \
-	--recursive -b ${MONERO_TAG} \
-	-- \
-	https://github.com/monero-project/monero.git \
-	/usr/local/src/monero \
-	2>&1
-
+# Verify the release before fetching its submodules.
 WORKDIR /usr/local/src/monero
-
-# Apply patches needed to work with alpine
-COPY patches patches
-RUN set -ex && \
-	patch -p1 < patches/easylogging.patch && \
-	patch -p1 < patches/epee.patch && \
-	patch -p1 < patches/miniupnpc.patch && \
-	patch -p1 < patches/monero.patch
+ENV MONERO_COMMIT_ID=dbcc7d212c094bd1a45f7291dbb99a4b4627a96d
+RUN set -ex \
+	&& git clone --depth 1 --branch "${MONERO_TAG}" https://github.com/monero-project/monero.git . \
+	&& test "$(git rev-parse HEAD)" = "${MONERO_COMMIT_ID}" \
+	&& git submodule update --init --recursive
 
 # Build monero, but like, be nice about it.
-RUN set -ex && \
-	cmake \
+RUN set -ex \
+	&& case "$TARGETARCH" in \
+		amd64) tag=linux-x64 ;; \
+		arm64) tag=linux-armv8 ;; \
+		*) exit 1 ;; \
+	esac \
+	&& cmake \
 		-B build \
-		-D ARCH="x86-64" \
+		-D ARCH="default" \
 		-D Boost_USE_STATIC_LIBS=off \
 		-D BOOST_INCLUDEDIR=/usr/include \
 		-D BOOST_LIBRARYDIR=/usr/lib \
 		-D BOOST_ROOT=/usr \
 		-D BUILD_64=on \
 		-D BUILD_SHARED_LIBS=on \
-		-D BUILD_TAG="linux-x64" \
+		-D BUILD_TAG="$tag" \
 		-D BUILD_TESTS=off \
 		-D CMAKE_BUILD_TYPE=Release \
 		-D CMAKE_C_COMPILER=gcc \
 		-D CMAKE_CXX_COMPILER=g++ \
 		-D CMAKE_PREFIX_PATH=/usr \
+		-D CMAKE_SKIP_BUILD_RPATH=ON \
 		-D MANUAL_SUBMODULES=1 \
 		-D STACK_TRACE=off \
 		-D STATIC=off \
 		-G Ninja \
 		-S . \
 		-Wno-dev \
-		&& \
-	nice -n 19 ionice -c2 -n7 \
-		cmake --build build
+	&& nice -n 19 ionice -c2 -n7 \
+		cmake --build build -j "${NPROC:-$(nproc)}"
 
 
 # Runtime stage
 FROM alpine:${ALPINE_TAG} AS runtime
 
-RUN set -ex && \
-	apk update && \
-	apk upgrade --no-cache && \
-	apk add --no-cache \
+RUN set -ex \
+	&& apk update \
+	&& apk upgrade --no-cache \
+	&& apk add --no-cache \
 		boost \
 		ca-certificates \
-		expat \
-		gettext \
 		hidapi \
-		ldns \
-		libevent \
+		libcrypto3 \
 		libsodium \
-		libudev-zero \
-		libunwind \
-		libusb \
-		miniupnpc \
-		openssl \
-		rapidjson \
+		libssl3 \
+		libzmq \
 		readline \
-		unbound \
-		zeromq \
-		zlib
-
-COPY --from=builder /root/go/bin/fixuid /usr/local/bin/fixuid
+		unbound-libs
 
 COPY --from=builder /usr/local/src/monero/build/bin/* /usr/local/bin/
 
@@ -149,17 +134,18 @@ COPY --from=builder /usr/local/src/monero/build/external/*/*.so /usr/local/lib/
 
 COPY --from=builder /usr/local/src/monero/build/external/*/*/*.so /usr/local/lib/
 
-# Create a dedicated user and configure fixuid
+# Allow numeric UIDs to traverse the home directory to reach the data mount.
 ARG MONERO_USER="monero"
-RUN set -ex && \
-	addgroup -g 1000 ${MONERO_USER} && \
-	adduser -u 1000 -G ${MONERO_USER} -h /home/${MONERO_USER} -s /bin/ash -D ${MONERO_USER} && \
-	mkdir -p /etc/fixuid && \
-	printf "user: ${MONERO_USER}\ngroup: ${MONERO_USER}\n" > /etc/fixuid/config.yml
+ENV HOME=/home/${MONERO_USER}
+RUN set -ex \
+	&& addgroup -g 1000 ${MONERO_USER} \
+	&& adduser -u 1000 -G ${MONERO_USER} -h "${HOME}" -s /bin/ash -D ${MONERO_USER} \
+	&& mkdir -p /etc/fixuid \
+	&& printf "user: ${MONERO_USER}\ngroup: ${MONERO_USER}\n" > /etc/fixuid/config.yml
 USER "${MONERO_USER}:${MONERO_USER}"
 
 # Define a volume for the blockchain and wallet files
-ARG MONERO_HOME="/home/${MONERO_USER}/.bitmonero"
+ARG MONERO_HOME="${HOME}/.bitmonero"
 VOLUME ${MONERO_HOME}
 WORKDIR ${MONERO_HOME}
 

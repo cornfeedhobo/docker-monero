@@ -5,7 +5,7 @@
 
 **Built from source [monero](http://getmonero.org) Docker images based on [Alpine Linux](https://alpinelinux.org)**
 
-**[fixuid](https://github.com/boxboat/fixuid) included**
+The container runs as `1000:1000` by default. Make sure the mounted data directory is writable by the UID and GID you select. The container leaves ownership unchanged.
 
 ## Docker Compose
 
