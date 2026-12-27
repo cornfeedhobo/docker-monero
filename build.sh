@@ -7,6 +7,7 @@ if [[ -n "${DEBUG:+1}" ]]; then
 fi
 
 monero_tag="$(< VERSION)"
+monero_commit_id="$(< COMMIT)"
 
 docker_tag="${1:-${monero_tag}}"
 
@@ -15,6 +16,7 @@ build_script=(
 	build
 	--progress=plain
 	--build-arg="MONERO_TAG=${monero_tag}"
+	--build_arg="MONERO_COMMIT_ID=${monero_commit_id}"
 	--tag="cornfeedhobo/monero:${docker_tag}"
 	.
 )

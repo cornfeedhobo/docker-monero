@@ -5,7 +5,7 @@
 1) Update the version target
 
     * Update `VERSION` file to match the release version to be built
-    * Update `MONERO_COMMMIT_ID` variable in `Dockerfile` to the full commit id for the tag
+    * Update `COMMMIT` to the full commit id for the version git tag
 
 1) Build
 

@@ -39,6 +39,7 @@ jobs:
         id: context
         run: |
           echo "version=$(< VERSION)" >> "$GITHUB_OUTPUT"
+          echo "commit_id=$(< COMMIT)" >> "$GITHUB_OUTPUT"
 
       - name: Docker metadata mapping
         id: meta
@@ -91,6 +92,7 @@ jobs:
           outputs: ${{ env.ACT && 'type=docker' || 'type=image,push-by-digest=true,name-canonical=true' }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
+            MONERO_COMMIT_ID=${{ steps.context.outputs.commit_id }}
             MONERO_TAG=${{ steps.context.outputs.version }}
 
       - name: Record published digest

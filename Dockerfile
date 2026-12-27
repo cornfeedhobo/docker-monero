@@ -5,9 +5,6 @@ ARG ALPINE_TAG=3.25
 # Builder stage
 FROM alpine:${ALPINE_TAG} AS builder
 
-ARG MONERO_TAG
-RUN test -n "${MONERO_TAG}"
-
 RUN set -ex \
 	&& apk update \
 	&& apk upgrade \
@@ -62,8 +59,10 @@ RUN set -ex \
 	&& chmod 4755 /root/go/bin/fixuid
 
 # Clone Monero and submodules
-ENV MONERO_COMMIT_ID=3ca4c30f73fe22d16a46cfba122556437da3618d
+ARG MONERO_TAG
+ARG MONERO_COMMIT_ID
 RUN set -ex \
+	&& test -n "${MONERO_TAG}" \
 	&& git clone \
 		--progress --depth 1 \
 		--recursive -b ${MONERO_TAG} \
