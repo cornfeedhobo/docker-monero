@@ -2,12 +2,21 @@
 
 ## Publishing a new release
 
-1) Update the `VERSION` file to match the release version to be built
+1) Update the version target
+
+    * Update `VERSION` file to match the release version to be built
+    * Update `MONERO_COMMMIT_ID` variable in `Dockerfile` to the full commit id for the tag
 
 1) Build
 
     ```shell
     ./build.sh "$(< VERSION)-local"
+    ```
+
+    OR
+
+    ```shell
+    gh act push -W .github/workflows/docker.yaml
     ```
 
 1) Test
